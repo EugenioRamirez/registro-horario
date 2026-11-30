@@ -26,6 +26,20 @@ const uploadHandler=makeUploadHandler({
 });
 app.http('publicarNomina',{methods:['POST'],authLevel:'anonymous',route:'nominas',handler:uploadHandler});
 
+const {makePrlHandlers}=require('./prl-handler');
+const prl=makePrlHandlers({
+ lookupUser:token=>getJson('/auth/v1/user',token),
+ isManager:async(token,email)=>(await getJson('/rest/v1/empleados_gestores?email=eq.'+encodeURIComponent(email)+'&select=email',token)).length===1,
+ lookupEmployee:async(token,email)=>(await getJson('/rest/v1/empleados_fichas?email=eq.'+encodeURIComponent(email)+'&select=email',token)).length===1,
+ lookupDocument:async(token,id)=>{const d=await getJson('/rest/v1/prl_certificados?id=eq.'+encodeURIComponent(id)+'&select=empleado,ruta,azure_key,sha256',token);return d.length===1?d[0]:null;},
+ readAzure:async key=>{const b=blobClient.getBlobClient(key),p=await b.getProperties();if(p.contentLength>15*1024*1024)throw Error('PDF too large');return b.downloadToBuffer();},
+ readLegacy:async(token,path)=>{if(!/^[0-9a-f-]{36}\.pdf$/.test(path))throw Error('Invalid path');const r=await fetch(url+'/storage/v1/object/authenticated/prl-certificados/'+encodeURIComponent(path),{headers:{apikey:key,Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});if(!r.ok||Number(r.headers.get('content-length'))>15*1024*1024)throw Error('Legacy PDF unavailable');const b=Buffer.from(await r.arrayBuffer());if(b.length>15*1024*1024)throw Error('PDF too large');return b;},
+ writeAzure:async(k,bytes)=>blobClient.getBlockBlobClient(k).uploadData(bytes,{conditions:{ifNoneMatch:'*'},blobHTTPHeaders:{blobContentType:'application/pdf',blobCacheControl:'private, no-store'}}),
+ saveMetadata:(token,args)=>rpc('prl_guardar_azure',token,args)
+});
+app.http('descargarCertificadoPRL',{methods:['GET'],authLevel:'anonymous',route:'prl/{id}',handler:prl.get});
+app.http('guardarCertificadoPRL',{methods:['POST'],authLevel:'anonymous',route:'prl',handler:prl.post});
+
 // Solo se habilita tras configurar el acceso restringido al buzón de Administración.
 if(process.env.NOTIFICACIONES_ENABLED==='true'){
  const {makeNotificationWorker}=require('./notification-worker');

@@ -1,0 +1,18 @@
+'use strict';
+const {createHash,randomBytes}=require('node:crypto');
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const keyPattern=/^[a-f0-9]{32}\/prl\.pdf$/;
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+const validPdf=bytes=>Buffer.isBuffer(bytes)&&bytes.length>=5&&bytes.length<=15*1024*1024&&bytes.subarray(0,5).toString('ascii')==='%PDF-';
+function makePrlHandlers({lookupUser,isManager,lookupDocument,lookupEmployee,readAzure,readLegacy,writeAzure,saveMetadata}){
+ const reply=(status,message)=>({status,headers:{'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','X-Content-Type-Options':'nosniff'},jsonBody:{error:message}});
+ async function authenticate(request){const h=request.headers.get('authorization')||'';if(!/^Bearer [A-Za-z0-9._~-]+$/.test(h))return null;const token=h.slice(7),user=await lookupUser(token);if(!user?.email||!user.email.toLowerCase().endsWith('@xpecializa.com')||user.app_metadata?.provider!=='azure')return null;return {token,email:user.email.toLowerCase()};}
+ async function get(request,context){try{const session=await authenticate(request);if(!session)return reply(401,'Inicia sesión.');const id=request.params.id||'';if(!uuid.test(id))return reply(404,'Documento no encontrado.');const doc=await lookupDocument(session.token,id);if(!doc||!keyPattern.test(doc.azure_key||'')||!/^[a-f0-9]{64}$/.test(doc.sha256||''))return reply(404,'Documento no encontrado.');const bytes=await readAzure(doc.azure_key);if(!validPdf(bytes)||digest(bytes)!==doc.sha256)throw Error('Invalid PDF');return {status:200,headers:{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="certificado-prl.pdf"','Cache-Control':'private, no-store, max-age=0','X-Content-Type-Options':'nosniff'},body:bytes};}catch(e){context.error('No se pudo obtener el certificado PRL.',e?.name||'Error');return reply(503,'No se ha podido abrir el certificado.');}}
+ async function post(request,context){try{const session=await authenticate(request);if(!session)return reply(401,'Inicia sesión.');if(!await isManager(session.token,session.email))return reply(403,'No tienes permiso para gestionar certificados.');const body=await request.json();let email,id=null,bytes;
+  if(body.id){id=body.id;if(!uuid.test(id))return reply(400,'Documento no válido.');const doc=await lookupDocument(session.token,id);if(!doc||!doc.ruta)return reply(404,'Documento no encontrado.');if(doc.azure_key)return reply(409,'El certificado ya está en Azure.');email=doc.empleado;bytes=await readLegacy(session.token,doc.ruta);}
+  else{email=String(body.empleado||'').trim().toLowerCase();const raw=body.pdf;if(!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@xpecializa\.com$/.test(email)||typeof raw!=='string'||raw.length>20*1024*1024||raw.length%4!==0||/[^A-Za-z0-9+\/=]/.test(raw)||/=/.test(raw.slice(0,-2)))return reply(400,'Datos no válidos.');bytes=Buffer.from(raw,'base64');}
+  if(!validPdf(bytes)||!await lookupEmployee(session.token,email))return reply(400,'Documento o empleado no válido.');const key=randomBytes(16).toString('hex')+'/prl.pdf',hash=digest(bytes);await writeAzure(key,bytes);const stored=await readAzure(key);if(!validPdf(stored)||digest(stored)!==hash)throw Error('Stored PDF verification failed');await saveMetadata(session.token,{p_empleado:email,p_id:id,p_azure_key:key,p_sha256:hash});return {status:201,headers:{'Cache-Control':'no-store'},jsonBody:{ok:true}};
+ }catch(e){context.error('No se pudo guardar el certificado PRL.',e?.name||'Error');return reply(503,'No se ha podido guardar el certificado.');}}
+ return {get,post};
+}
+module.exports={makePrlHandlers};
