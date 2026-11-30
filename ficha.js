@@ -11,6 +11,7 @@ async function cargarFicha(){
   const {data:{session},error:sessionError}=await portalAuth.auth.getSession();
   if(sessionError||!session?.user?.email)throw Error('Inicia sesión con tu cuenta corporativa.');
   const email=session.user.email.toLowerCase();
+  prlRender(fichaEl('ficha-prl'),email,false);
   const [profile,manager]=await Promise.all([portalAuth.from('empleados_fichas').select(fichaKeys.join(',')).eq('email',email).maybeSingle(),portalAuth.from('empleados_gestores').select('email').eq('email',email).maybeSingle()]);
   if(profile.error)throw profile.error;if(manager.error)throw manager.error;const p=profile.data;
   for(const key of ['email','categoria','dni_nie','fecha_nacimiento','num_seguridad_social','fecha_alta','movil','correo_personal','iban']){let val=key==='email'?email:p?.[key];if(['fecha_alta','fecha_nacimiento'].includes(key))val=fichaFecha(val);else if(['iban','num_seguridad_social'].includes(key))val=fichaOculta(val);fichaEl('ficha-'+key).textContent=val||'Sin registrar';}fichaEl('ficha-domicilio').textContent=fichaDomicilio(p);
