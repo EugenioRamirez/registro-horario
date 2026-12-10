@@ -1,0 +1,1 @@
+OCR local: Tesseract.js 5.1.1 and tesseract.js-core 5.1.1 (Apache-2.0; see included licenses). Language data: @tesseract.js-data/eng 1.0.0 (MIT), 4.0.0_best_int, from https://github.com/naptha/tessdata. Assets are served by the portal; document contents are processed locally in the reviewer browser.
