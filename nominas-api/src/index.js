@@ -40,6 +40,20 @@ const prl=makePrlHandlers({
 app.http('descargarCertificadoPRL',{methods:['GET'],authLevel:'anonymous',route:'prl/{id}',handler:prl.get});
 app.http('guardarCertificadoPRL',{methods:['POST'],authLevel:'anonymous',route:'prl',handler:prl.post});
 
+if(process.env.GASTOS_DOCUMENT_INTELLIGENCE_ENDPOINT){
+ const {makeExpenseAnalysisHandler}=require('./gastos-analisis');
+ const {makeDocumentAnalyzer}=require('./gastos-azure');
+ const analyze=makeDocumentAnalyzer({endpoint:process.env.GASTOS_DOCUMENT_INTELLIGENCE_ENDPOINT,credential:new DefaultAzureCredential()});
+ const expenseAnalysis=makeExpenseAnalysisHandler({
+  lookupUser:token=>getJson('/auth/v1/user',token),
+  isManager:async(token,email)=>(await getJson('/rest/v1/empleados_gestores?email=eq.'+encodeURIComponent(email)+'&select=email',token)).length===1,
+  lookupNote:async(token,id)=>{const d=await getJson('/rest/v1/gastos_notas?id=eq.'+encodeURIComponent(id)+'&select=justificante_path',token);return d.length===1?d[0]:null;},
+  readReceipt:async(token,path)=>{const escaped=path.split('/').map(encodeURIComponent).join('/');const r=await fetch(url+'/storage/v1/object/authenticated/gastos-justificantes/'+escaped,{headers:{apikey:key,Authorization:'Bearer '+token},signal:AbortSignal.timeout(20000)});if(!r.ok||Number(r.headers.get('content-length'))>15*1024*1024)throw Error('Document unavailable');return Buffer.from(await r.arrayBuffer());},
+  analyze
+ });
+ app.http('analizarJustificantes',{methods:['POST'],authLevel:'anonymous',route:'gastos/{id}/analizar',handler:expenseAnalysis});
+}
+
 // Solo se habilita tras configurar el acceso restringido al buzón de Administración.
 if(process.env.NOTIFICACIONES_ENABLED==='true'){
  const {makeNotificationWorker}=require('./notification-worker');
